@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Mini OS — Live</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#0b1020;--panel:#131a2e;--ink:#e8eefc;--mute:#8d9ab8;--line:#24304f;--acc:#60a5fa;--ok:#4ade80;--bad:#f87171;--warn:#fbbf24}
+*{box-sizing:border-box}body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+h1{font-size:22px;margin:0}.sub{color:var(--mute);margin:2px 0 12px}
+.top{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.badge{padding:3px 10px;border-radius:99px;font-size:12px;font-weight:700;background:#3f1d1d;color:var(--bad)}.badge.on{background:#12351f;color:var(--ok)}
+button{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}button:hover{border-color:var(--acc)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.k{font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}.v{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+#alert{display:none;margin-bottom:12px;padding:10px 14px;border-radius:10px;font-weight:700;background:#4a1515;color:#fecaca;border:1px solid var(--bad);animation:fl .6s 4}
+@keyframes fl{50%{background:#7f1d1d}}
+.main{display:grid;grid-template-columns:1.2fr 1fr;gap:12px}@media(max-width:800px){.main{grid-template-columns:1fr}}
+#log{background:#070b16;color:#d6e2ff;font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;border-radius:12px;padding:10px 12px;height:470px;overflow:auto;border:1px solid var(--line)}
+#log div{white-space:pre-wrap}.mute{color:#7c8bb0}.ok{color:#4ade80}.bad{color:#ff6b6b;font-weight:700}.acc{color:#7dd3fc}.tbl{color:#fbbf24}
+#tasks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.t{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;transition:.25s}
+.t.hot{border-color:var(--ok);box-shadow:0 0 0 2px #4ade8044}.t.dead{opacity:.35}
+.t .n{font-weight:600;font-size:13px}.t .s{font-size:11px;color:var(--mute)}
+.bar{height:6px;background:var(--line);border-radius:3px;margin-top:5px;overflow:hidden}.bar u{display:block;height:100%;background:var(--acc);transition:width .3s}
+h3{margin:0 0 8px;font-size:14px}
+</style></head><body>
+<h1>Mini OS — Live Dashboard</h1>
+<div class="sub">Real QEMU output, streamed as it runs · ARM Cortex-M3</div>
+<div class="top"><span id="bd" class="badge">DISCONNECTED</span>
+<button onclick="rs(1)">↺ Restart: Priority</button><button onclick="rs(0)">↺ Restart: Round Robin</button><span id="pol" class="sub" style="margin:0"></span></div>
+<div id="alert"></div>
+<div class="stats">
+<div class="card"><div class="k">OS time</div><div class="v" id="sT">–</div></div>
+<div class="card"><div class="k">Scheduler</div><div class="v" id="sS" style="font-size:18px">–</div></div>
+<div class="card"><div class="k">Context switches</div><div class="v" id="sC">–</div></div>
+<div class="card"><div class="k">CPU busy</div><div class="v" id="sU">–</div></div>
+<div class="card"><div class="k">Heap used</div><div class="v" id="sH">–</div></div>
+</div>
+<div class="main"><div><h3>Kernel log (live)</h3><div id="log"></div></div>
+<div><h3>Tasks (updates with each task table, every 2 s)</h3><div id="tasks"></div></div></div>
+<script>
+const $=id=>document.getElementById(id),L=$('log');
+const NAMES=['idle','producer','consumer','work-HI','work-MED','work-LOW','memtest','spawner','dl-A','dl-B','rogue','monitor'];
+const TAG={PROD:'producer',CONS:'consumer','WORK-HI':'work-HI','WORK-MED':'work-MED','WORK-LOW':'work-LOW',MEM:'memtest',SPAWN:'spawner',CHILD:'child',ROGUE:'rogue',A:'dl-A',B:'dl-B'};
+let T,cur,seen;
+function init(){T={};cur={};seen=false;NAMES.forEach(n=>T[n]={cpu:0,st:'starting',dead:false,hot:0,stack:''});render()}
+function render(){const now=Date.now();$('tasks').innerHTML=Object.entries(T).map(([n,t])=>{const hot=now-t.hot<400&&!t.dead;
+return `<div class="t${t.dead?' dead':''}${hot?' hot':''}"><div class="n">${n}</div><div class="s">${t.dead?'terminated':t.st} · ${t.cpu.toFixed(1)}%${t.stack?' · stack '+t.stack:''}</div><div class="bar"><u style="width:${Math.min(100,t.cpu*2.2)}%"></u></div></div>`}).join('')}
+function alertBox(x){const a=$('alert');a.textContent=x;a.style.display='block';a.style.animation='none';a.offsetWidth;a.style.animation='';setTimeout(()=>a.style.display='none',7000)}
+function line(s){
+ const d=document.createElement('div');d.textContent=s;
+ d.className=/HARD FAULT|DEADLOCK|double free|OVERFLOW/.test(s)?'bad':s.startsWith('===')?'tbl':/^\[(MEM|BOOT|HOST)/.test(s)?(s.startsWith('[MEM')?'ok':'mute'):/^\[(SPAWN|CHILD)/.test(s)?'acc':'';
+ L.appendChild(d);while(L.childNodes.length>500)L.removeChild(L.firstChild);L.scrollTop=L.scrollHeight;
+ let m=s.match(/^\[([A-Z\-]+)\]/);if(m&&TAG[m[1]]){const n=TAG[m[1]];if(!T[n])T[n]={cpu:0,st:'READY',dead:false,hot:0,stack:''};T[n].hot=Date.now()}
+ if(/HARD FAULT/.test(s))alertBox('⚠ HARD FAULT caught — rogue task is being terminated, system continues');
+ if(/DEADLOCK detected/.test(s))alertBox('🔒 '+s.replace('[KERNEL] ',''));
+ if(m=s.match(/^=== t=(\d+)ms\s+sched=(\S+)\s+ctx-switches=(\d+)\s+CPU: total ([\d.]+)%/)){$('sT').textContent=(m[1]/1000).toFixed(1)+' s';$('sS').textContent=m[2];$('sC').textContent=m[3];$('sU').textContent=m[4]+'%';cur={};return}
+ if(m=s.match(/^\s*(\d+)\s+(\S+)\s+(\d+)\s+(\S+)\s+([\d.]+)\s+(\d+)\/(\d+) B/)){cur[m[2]]={st:m[4],cpu:+m[5],stack:m[6]+'/'+m[7]+'B'};return}
+ if(m=s.match(/heap: used=(\d+) B/)){$('sH').textContent=m[1]+' B';seen=true;
+  for(const n in cur){if(!T[n])T[n]={hot:0};Object.assign(T[n],cur[n],{dead:false})}
+  for(const n in T)if(!cur[n])T[n].dead=true;render()}
+}
+function rs(p){fetch('/restart?policy='+p)}
+let es;function conn(){es=new EventSource('/events');
+ es.onopen=()=>{$('bd').textContent='LIVE';$('bd').className='badge on'};
+ es.onerror=()=>{$('bd').textContent='DISCONNECTED';$('bd').className='badge'};
+ es.onmessage=e=>line(e.data);
+ es.addEventListener('message',()=>{});}
+const _line=line;line=function(s){if(s.startsWith('@@reset:')){L.innerHTML='';init();['sT','sS','sC','sU','sH'].forEach(i=>$(i).textContent='–');$('pol').textContent='Policy: '+s.slice(8);return}_line(s)};
+init();conn();setInterval(render,300);
+</script></body></html>
